@@ -1,0 +1,6 @@
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/fileshare_server.dir
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/fileshare_client.dir
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/fileshare_menu_client.dir
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/fileshare_web_server.dir
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/edit_cache.dir
+/Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles/rebuild_cache.dir
