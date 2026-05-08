@@ -1,0 +1,32 @@
+# Build artifacts
+build/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Test/Demo data (remove before production)
+data_test/
+web_data_test/
+web_data_admin_test/
+web_data_fix_test/
+web_data_reg_test/
+web_data_ui_test/
+
+# Runtime data (generate on deployment)
+data/
+web_data/
+
+# System files
+.env
+.env.local
+*.log

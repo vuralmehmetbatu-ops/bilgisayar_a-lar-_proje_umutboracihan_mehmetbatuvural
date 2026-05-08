@@ -1,53 +1,132 @@
-# PROJE DOKUMANTASYONU
+# BIL314 — Proje Dokümantasyonu (Teknik)
 
-## 1. Genel Bakis
+**Web Tabanlı Dosya Paylaşım Uygulaması**
 
-Bu uygulama C++ ile yazilmis, TCP soketleri kullanan bir dosya paylasim sistemidir. Sistem iki bileşenden olusur:
+---
 
-- Sunucu: Kullanici/rol yonetimi ve dosya islemleri
-- Istemci: Komut satiri uzerinden sunucu ile etkilesim
+## 1. GitHub Kaynak Kodu
 
-## 2. Komut Protokolu
+| Alan | Değer |
+|------|--------|
+| **Depo adresi** | **[https://github.com/KULLANICI/REPO_ADI]** |
+| **Dal** | `main` (veya kullandığınız ana dal) |
+| **Derleme** | CMake, C++17 |
+| **Bağımlılık** | libcurl (FTP modu için) |
 
-Komutlar satir tabanlidir.
+Hoca veya asistanın erişebildiğinden emin olun (public repo veya davet).
 
-- `REGISTER <kullanici> <sifre> <role:user|admin>`
-- `LOGIN <kullanici> <sifre>`
-- `LIST`
-- `UPLOAD <dosya_adi> <boyut>` + ham byte akisi
-- `DOWNLOAD <dosya_adi>` -> `OK <boyut>` + ham byte akisi
-- `DELETE <dosya_adi>`
-- `LOGOUT`
-- `QUIT`
+---
 
-## 3. Yetkilendirme Kurallari
+## 2. Sistem Mimarisi
 
-- Kimligi dogrulanmamis kullanici dosya komutlarini calistiramaz.
-- `user` yalnizca kendi yukledigi dosyayi silebilir.
-- `admin` tum dosyalari silebilir.
+```
+[ Tarayıcı ] --HTTP--> [ fileshare_web_server : web_server.cpp ]
+                              |
+                              v
+                       [ FileCatalog : file_catalog.hpp ]
+                         /                    \
+            web_data/storage + files.db    FTP (libcurl)
+            web_data/users.db (her zaman)
+```
 
-## 4. Veri Saklama
+- **İstemci:** HTML/CSS/JavaScript (`static/`). Sunucu statik dosyaları ve `/api/*` uçlarını sunar.
+- **Sunucu:** POSIX soketleri üzerinden HTTP; oturum için çerez tabanlı kimlik doğrulama.
+- **Depolama:** `FileCatalog` yerel dizin ve düz metin metadata **veya** `FILESHARE_FTP_URL` tanımlıysa FTP üzerinden dosya gövdesi.
 
-- `data/users.db`: kullanici kayitlari (username:passwordHash:role)
-- `data/files.db`: dosya metaverisi (filename:owner:size)
-- `data/storage/`: fiziksel dosyalar
+---
 
-## 5. Derleme ve Calistirma
+## 3. Özellikler (Minimum İsterlerle Eşleşme)
+
+| Gereksinim | Karşılık |
+|------------|----------|
+| Kullanıcı tanımlama ve yetkilendirme menüsü | Kayıt / giriş / çıkış; roller `user`, `admin` |
+| C/C++ ile geliştirme | Sunucu C++17 (`src/web_server.cpp`, `include/file_catalog.hpp`) |
+| Online ortamda çalışma | `http://SUNUCU_IP:PORT` ile erişim |
+
+---
+
+## 4. HTTP API Özeti
+
+Tüm yol, HTTP metodu, `name` / `token` sorgu anahtarları ve sunucu dinleme varsayılanları kaynak kodda `include/transfer_protocol.hpp` içinde toplanmıştır.
+
+
+| Metot | Yol | Açıklama |
+|--------|-----|----------|
+| POST | `/api/register` | Yeni kullanıcı |
+| POST | `/api/login` | Oturum aç |
+| POST | `/api/logout` | Oturum kapat |
+| GET | `/api/files` | Dosya listesi (JSON) |
+| POST | `/api/upload?name=dosya` | Dosya yükleme (gövde: ham içerik) |
+| GET | `/api/download?name=dosya` | Dosya indirme |
+| DELETE | `/api/files?name=dosya` | Silme (kurallar rol ve depolama moduna bağlı) |
+
+Statik içerik: `/`, `styles.css`, `app.js` vb.
+
+---
+
+## 5. Dosya ve Veri Yolları
+
+| Yol | İçerik |
+|-----|--------|
+| `web_data/users.db` | Kullanıcı kayıtları (şifre hash vb.) |
+| `web_data/files.db` | Yerel modda dosya metadata |
+| `web_data/storage/` | Yerel modda fiziksel dosyalar |
+| FTP modu | `FILESHARE_FTP_URL` altındaki uzak dizin; ek olarak FTP üzerinde `.fileshare_meta.db` metadata |
+
+---
+
+## 6. Ortam Değişkenleri (FTP Modu)
+
+```bash
+export FILESHARE_FTP_URL="ftp://HOST/YOL"
+export FILESHARE_FTP_USER="kullanici"
+export FILESHARE_FTP_PASS="sifre"
+```
+
+Kullanıcı verisi yine `web_data/users.db` içinde kalır.
+
+---
+
+## 7. Derleme ve Çalıştırma
 
 ```bash
 cmake -S . -B build
 cmake --build build
-./build/fileshare_server 9090 data
-./build/fileshare_client 127.0.0.1 9090
+./build/fileshare_web_server 8080 web_data
 ```
 
-## 6. Ornek Test Senaryolari
+Alternatif: `./startup.sh -p 8080 -d ./web_data`
 
-1. Kayit ve giris
-2. Kullanici rolunde dosya yukleme/indirme
-3. Yetkisiz silme denemesi
-4. Admin ile silme
+Tarayıcı: `http://localhost:8080` veya sunucunun IP’si.
 
-## 7. Github Linki
+Üretim ve ters proxy notları: `DEPLOYMENT.md`.
 
-- [buraya github linki eklenecek]
+---
+
+## 8. Güvenlik Notları (Kısa)
+
+- Varsayılan demo hesapları üretimde değiştirilmelidir.
+- Şifrelerin iletimi düz HTTP ile korunmaz; gerçek ortamda TLS (HTTPS) ve reverse proxy önerilir.
+- FTP kimlik bilgileri ortam değişkeninde tutulur; paylaşımda dikkat edilmelidir.
+
+---
+
+## 9. Loglama (İsteğe Bağlı İzleme)
+
+- `[WEB]`: HTTP katmanında özet akış (ör. yükleme isteği → `FileCatalog::saveFile`).
+- `[CATALOG]`: Yerel tam yol veya FTP `curl` ile gönderilen/alınan URL özetleri.
+
+---
+
+## 10. Referans Dosyalar
+
+| Dosya | Amaç |
+|-------|------|
+| `README.md` | Hızlı başlangıç |
+| `DEPLOYMENT.md` | Systemd, Docker, nginx |
+| `docs/Proje_Tanimlama_Dokumani.md` | Tanımlama (≤8 sayfa) |
+| `docs/Sunum_Taslagi.md` | Sunum (≤10 slayt) |
+
+---
+
+*Son güncelleme: teslim öncesi GitHub URL’sini tablonun ilk satırına yazmayı unutmayın.*

@@ -1,25 +1,41 @@
-# BIL314 - C++ Dosya Paylasim Uygulamasi
+# BIL314 - Web Tabanli Dosya Paylasim Uygulamasi
 
-Bu proje, Bilgisayar Aglari dersi icin soket programlama ile gelistirilmis istemci/sunucu tabanli dosya paylasim uygulamasidir.
+Bu repo yalnizca web arayuzlu dosya paylasim sunucusunu icerir. Eski TCP komut satiri istemci/sunucu kodlari kaldirilmistir.
+
+## Ders teslimi (BIL314 — Dr. Cemal GEMCI)
+
+**Son tarih:** en gec **10 Mayis 2026, saat 24:00** (LMS).
+
+| Dokuman | Dosya |
+|---------|--------|
+| Proje tanimlama (PDF, max 8 sayfa; Markdown kaynak) | [docs/Proje_Tanimlama_Dokumani.md](docs/Proje_Tanimlama_Dokumani.md) |
+| Teknik dokumantasyon + **GitHub linki** | [docs/Proje_Dokumantasyonu.md](docs/Proje_Dokumantasyonu.md) |
+| Sunum (max 10 yansı; Markdown taslak) | [docs/Sunum_Taslagi.md](docs/Sunum_Taslagi.md) |
+| Teslim kontrol listesi | [docs/LMS_Teslim_Kontrol_Listesi.md](docs/LMS_Teslim_Kontrol_Listesi.md) |
+**GitHub deposu (buraya tam URL yazin):** `https://github.com/KULLANICI/REPO`
+
+Grup sorumlusu (Excelde ilk isim) LMSye tum paketi yukler; Markdown dosyalarini Word/PowerPointe aktarip PDF/PPTX olarak teslim edebilirsiniz.
 
 ## Ozellikler
 
-- TCP tabanli online calisma
-- Kullanici kaydi ve giris: `REGISTER`, `LOGIN`
-- Yetkilendirme:
-  - `user`: kendi yukledigi dosyalari silebilir
-  - `admin`: tum dosyalari silebilir
-- Dosya islemleri: `LIST`, `UPLOAD`, `DOWNLOAD`, `DELETE
-- C++17 ve POSIX socket API ile gelistirme
+- Web arayuz uzerinden kayit, giris, cikis
+- Rol tabanli yetki (`user`, `admin`)
+- Dosya yukleme, listeleme, indirme, silme
+- Tek binary: `fileshare_web_server`
+- C++17 ve POSIX socket API
 
 ## Proje Yapisi
 
-- `src/server.cpp`: Sunucu kodu
-- `src/client.cpp`: Istemci kodu
-- `include/net_utils.hpp`: Ortak ag yardimcilari
-- `docs/Proje_Tanimlama_Dokumani.md`: 8 sayfayi asmayan rapor iskeleti
-- `docs/Proje_Dokumantasyonu.md`: Teknik dokumantasyon
-- `docs/Sunum_Taslagi.md`: 10 yansilik sunum taslagi
+- `src/web_server.cpp`: HTTP sunucu + API endpoint'leri
+- `include/file_catalog.hpp`: Dosya transferi ve FTP/lokal depolama katmani
+- `include/transfer_protocol.hpp`: Dosya API (liste/yukle/indir/sil), sorgu anahtarlari, sunucu dinleme (port/varsayilan dizin/bind/backlog), FTP ortam sabitleri — tek referans
+- `static/index.html`: Arayuzun HTML iskeleti
+- `static/styles.css`: Arayuz stilleri
+- `static/app.js`: Arayuzun istemci tarafi JS kodu
+- `web_data/`: kullanici, metadata ve dosya depolama dizini
+- `startup.sh`: hizli calistirma script'i
+- `DEPLOYMENT.md`: uretim ortami dagitim notlari
+- `docs/`: ders dokumantasyon dosyalari
 
 ## Derleme
 
@@ -28,132 +44,99 @@ cmake -S . -B build
 cmake --build build
 ```
 
-Olusan calistirilabilir dosyalar:
+Olusan calistirilabilir dosya:
 
-- `build/fileshare_server`
-- `build/fileshare_client`
-- `build/fileshare_menu_client` (menulu interaktif arayuz)
-- `build/fileshare_web_server` (browser tabanli web arayuz)
+- `build/fileshare_web_server`
 
 ## Calistirma
 
-1. Sunucuyu baslatin:
-
-```bash
-./build/fileshare_server 9090 data
-```
-
-2. Ayrica bir terminalde istemciyi baslatin:
-
-```bash
-./build/fileshare_client 127.0.0.1 9090
-```
-
-3. Komut yazmadan menulu istemci kullanmak isterseniz:
-
-```bash
-./build/fileshare_menu_client 127.0.0.1 9090
-```
-
-Bu istemcide yon tuslari veya `j/k` ile menu secilir, `Enter` ile calistirilir.
-
-4. Browser tabanli kullanim (onerilen demo):
+### Dogrudan
 
 ```bash
 ./build/fileshare_web_server 8080 web_data
 ```
 
-Sonra ayni cihazdan veya ayni agdaki diger cihazdan browser ile acin:
+### Script ile
+
+```bash
+./startup.sh -p 8080 -d ./web_data
+```
+
+### Ortak FTP depolama ile calistirma
+
+Farkli aglardaki cihazlarin ayni dosya havuzunu kullanmasi icin FTP backend aktif edilebilir.
+
+```bash
+export FILESHARE_FTP_URL="ftp://94.73.170.128/proje_share_files"
+export FILESHARE_FTP_USER="test2"
+export FILESHARE_FTP_PASS="SIFRENIZ"
+./startup.sh --build -p 8080
+```
+
+Bu modda uygulama dosyalari FTP uzerinden okur/yazar. Kullanici hesabı bilgileri yine lokal `web_data/users.db` dosyasında tutulur.
+
+### FileZilla ile komple proje yukleme (onerilen)
+
+Projeyi butun klasor yapisiyla sunucuya attiysan, sunucuda proje klasorune girip tek komut calistirman yeterli:
+
+```bash
+chmod +x startup.sh
+./startup.sh --build -p 8080
+```
+
+`startup.sh`, komutu hangi dizinden calistirirsan calistir proje klasorunu otomatik bulur ve binary'yi dogru yerde derleyip baslatir.
+
+Tarayicidan acin:
 
 ```text
-http://SUNUCU_IP:8080
+http://localhost:8080
 ```
 
-Web arayuzde login, listeleme, upload, download, delete islemleri bulunur.
+## Iki cihazda ayni anda kullanim (farkli aglarda)
 
-## 2 Cihazda Online Calisma
-
-### Ayni Agda (LAN)
-
-1. Sunucu cihazinda yerel IP'yi ogrenin (ornek: `192.168.1.50`).
-2. Sunucuyu baslatin (TCP istemci sunucusu):
+### 1. Cihaz
 
 ```bash
-./build/fileshare_server 9090 data
+export FILESHARE_FTP_URL="ftp://94.73.170.128/proje_share_files"
+export FILESHARE_FTP_USER="test2"
+export FILESHARE_FTP_PASS="SIFRENIZ"
+./startup.sh --build -p 8080
 ```
 
-veya web sunucusu ile:
-
-```bash
-./build/fileshare_web_server 8080 web_data
-```
-
-3. Istemci cihazinda baglanin:
-
-```bash
-./build/fileshare_client 192.168.1.50 9090
-```
-
-veya menulu istemci:
-
-```bash
-./build/fileshare_menu_client 192.168.1.50 9090
-```
-
-veya browser ile:
+Tarayicida ac:
 
 ```text
-http://192.168.1.50:8080
+http://CIHAZ1_IP:8080
 ```
 
-### Farkli Aglarda (Internet)
+### 2. Cihaz
 
-1. Sunucu cihazinda router uzerinden `9090/TCP` port yonlendirme yapin.
-2. Sunucu cihazinin firewall ayarlarinda `9090/TCP` icin izin verin.
-3. Sunucuyu baslatin:
+Ayni adimlari ikinci cihazda da uygula:
 
 ```bash
-./build/fileshare_server 9090 data
+export FILESHARE_FTP_URL="ftp://94.73.170.128/proje_share_files"
+export FILESHARE_FTP_USER="test2"
+export FILESHARE_FTP_PASS="SIFRENIZ"
+./startup.sh --build -p 8080
 ```
 
-4. Istemci tarafinda sunucunun public IP'si ile baglanin:
-
-```bash
-./build/fileshare_client <PUBLIC_IP> 9090
-```
-
-Not: CGNAT olan internet baglantilarinda dogrudan port acma calismayabilir. Bu durumda VPS uzerinde sunucu calistirma veya tunnel/VPN (Tailscale, ZeroTier) kullanimi gerekir.
-
-## Ornek Komut Akişi
-
-Istemci tarafinda:
+Tarayicida ac:
 
 ```text
-REGISTER ogrenci1 sifre123 user
-LOGIN ogrenci1 sifre123
-LIST
-UPLOAD ornek.txt
-DOWNLOAD ornek.txt indirilen.txt
-DELETE ornek.txt
-LOGOUT
-QUIT
+http://CIHAZ2_IP:8080
 ```
+
+Iki cihaz da ayni FTP klasorunu kullandigi icin yuklenen dosyalar her iki tarafta da gorunur.
 
 ## Varsayilan Hesaplar
 
 Sunucu ilk acilista otomatik olusturur:
 
-- admin / admin123 (admin)
-- demo / demo123 (user)
+- `admin / admin123` (admin)
+- `demo / demo123` (user)
 
-## Github ve Teslim
+## Uretim Dagitimi
 
-- Kaynak kodu Github reposuna yuklenebilir.
-- LMS tesliminde:
-  - Proje tanimlama dokumani
-  - Proje dokumantasyonu (Github linki ile)
-  - En fazla 10 yansilik sunum
+Systemd, Docker, reverse proxy ve guvenlik notlari icin:
 
-## Not
-
-Bu calisma egitsel amacli tasarlanmistir. Uretim ortami icin sifreleme, guvenli parola saklama (salt+adaptive hash), dosya adi dogrulama ve TLS gibi ek guvenlik katmanlari gereklidir.
+- [DEPLOYMENT.md](DEPLOYMENT.md)

@@ -8,7 +8,7 @@ set(CMAKE_DEPENDS_LANGUAGES
 
 # The set of dependency files which are needed:
 set(CMAKE_DEPENDS_DEPENDENCY_FILES
-  "/Users/bkrvrl/bilgisayar_ağları_proje/src/web_server.cpp" "CMakeFiles/fileshare_web_server.dir/src/web_server.cpp.o" "gcc" "CMakeFiles/fileshare_web_server.dir/src/web_server.cpp.o.d"
+  "/Users/bkrvrl/bilgisayar_ağları_proje/src/web_server.cpp" "CMakeFiles/fileshare_web_server.dir/src/web_server.cpp.o" "gcc" "CMakeFiles/fileshare_web_server.dir/src/web_server.cpp.o.d"
   )
 
 # Targets to which this target links.

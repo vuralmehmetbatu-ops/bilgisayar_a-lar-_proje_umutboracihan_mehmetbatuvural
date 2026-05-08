@@ -1,6 +1,10 @@
 #include <arpa/inet.h>
-#include <chrono>
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -8,16 +12,35 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <signal.h>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
+#include <curl/curl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace fs = std::filesystem;
+#include "file_catalog.hpp"
+#include "transfer_protocol.hpp"
+
+// Sunucu kapanis sinyali aldiginda accept dongusunu guvenli sekilde sonlandirmak icin kullanilir.
+std::atomic<bool> g_shutdown(false);
+int g_listenSock = -1;
+
+// SIGINT/SIGTERM geldiginde dinleme soketini kapatip ana donguyu durdurur.
+void signalHandler(int sig)
+{
+    std::cout << "\n[WEB] Received signal " << sig << ", shutting down gracefully...\n";
+    g_shutdown = true;
+    if (g_listenSock >= 0)
+    {
+        close(g_listenSock);
+        g_listenSock = -1;
+    }
+}
 
 struct User
 {
@@ -26,18 +49,7 @@ struct User
     std::string role;
 };
 
-struct FileMeta
-{
-    std::string owner;
-    uint64_t size = 0;
-};
-
-struct SessionInfo
-{
-    std::string username;
-    std::string role;
-};
-
+// Kullanici hesaplarini dosyaya yazan/okuyan basit kimlik dogrulama katmani.
 class AuthStore
 {
 public:
@@ -46,6 +58,7 @@ public:
         load();
     }
 
+    // Verilen kimlik bilgileriyle yeni bir kullanici olusturur.
     bool registerUser(const std::string &username, const std::string &password, const std::string &role)
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -58,6 +71,7 @@ public:
         return true;
     }
 
+    // Giris denemesinde parola dogruysa session bilgisini doldurur.
     bool login(const std::string &username, const std::string &password, SessionInfo &out)
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -74,6 +88,7 @@ public:
         return true;
     }
 
+    // Kullanici adinin daha once alinip alinmadigini kontrol eder.
     bool exists(const std::string &username)
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -81,11 +96,13 @@ public:
     }
 
 private:
+    // Not: Bu egitsel projede hizli hash kullaniliyor, uretimde guvenli hash gerekir.
     std::string hashPassword(const std::string &password)
     {
         return std::to_string(std::hash<std::string>{}(password));
     }
 
+    // Kullanici veritabani yoksa varsayilan hesaplari olusturur; varsa diskten yukler.
     void load()
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -122,6 +139,7 @@ private:
         }
     }
 
+    // Tum kullanici kayitlarini users.db dosyasina yazar.
     void persist()
     {
         std::ofstream out(dbPath_, std::ios::trunc);
@@ -136,169 +154,6 @@ private:
     std::mutex mu_;
 };
 
-class FileCatalog
-{
-public:
-    FileCatalog(const fs::path &storageDir, const fs::path &dbPath)
-        : storageDir_(storageDir), dbPath_(dbPath)
-    {
-        fs::create_directories(storageDir_);
-        load();
-    }
-
-    std::vector<std::pair<std::string, FileMeta>> list()
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        std::vector<std::pair<std::string, FileMeta>> out;
-        out.reserve(files_.size());
-        for (const auto &item : files_)
-        {
-            out.push_back(item);
-        }
-        return out;
-    }
-
-    bool saveFile(const std::string &filename, const std::vector<char> &bytes, const std::string &owner)
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!safeFilename(filename))
-        {
-            return false;
-        }
-        fs::path target = storageDir_ / filename;
-        std::ofstream out(target, std::ios::binary | std::ios::trunc);
-        if (!out)
-        {
-            return false;
-        }
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        out.close();
-
-        files_[filename] = FileMeta{owner, static_cast<uint64_t>(bytes.size())};
-        persist();
-        return true;
-    }
-
-    bool loadFile(const std::string &filename, std::vector<char> &bytes)
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!safeFilename(filename))
-        {
-            return false;
-        }
-
-        fs::path target = storageDir_ / filename;
-        if (!fs::exists(target))
-        {
-            return false;
-        }
-
-        std::ifstream in(target, std::ios::binary);
-        if (!in)
-        {
-            return false;
-        }
-
-        in.seekg(0, std::ios::end);
-        std::streamsize size = in.tellg();
-        in.seekg(0, std::ios::beg);
-
-        if (size < 0)
-        {
-            return false;
-        }
-
-        bytes.resize(static_cast<size_t>(size));
-        if (size > 0)
-        {
-            in.read(bytes.data(), size);
-        }
-        return true;
-    }
-
-    bool removeFile(const std::string &filename, const SessionInfo &session)
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        auto it = files_.find(filename);
-        if (it == files_.end())
-        {
-            return false;
-        }
-        if (session.role != "admin" && session.username != it->second.owner)
-        {
-            return false;
-        }
-
-        fs::path target = storageDir_ / filename;
-        if (fs::exists(target))
-        {
-            fs::remove(target);
-        }
-        files_.erase(it);
-        persist();
-        return true;
-    }
-
-private:
-    bool safeFilename(const std::string &filename)
-    {
-        if (filename.empty())
-        {
-            return false;
-        }
-        if (filename.find("..") != std::string::npos)
-        {
-            return false;
-        }
-        if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos)
-        {
-            return false;
-        }
-        return true;
-    }
-
-    void load()
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        files_.clear();
-
-        if (!fs::exists(dbPath_))
-        {
-            return;
-        }
-
-        std::ifstream in(dbPath_);
-        std::string line;
-        while (std::getline(in, line))
-        {
-            if (line.empty())
-            {
-                continue;
-            }
-            std::istringstream iss(line);
-            std::string filename, owner, sizeStr;
-            if (std::getline(iss, filename, ':') && std::getline(iss, owner, ':') && std::getline(iss, sizeStr))
-            {
-                files_[filename] = FileMeta{owner, static_cast<uint64_t>(std::stoull(sizeStr))};
-            }
-        }
-    }
-
-    void persist()
-    {
-        std::ofstream out(dbPath_, std::ios::trunc);
-        for (const auto &[name, meta] : files_)
-        {
-            out << name << ":" << meta.owner << ":" << meta.size << "\n";
-        }
-    }
-
-    fs::path storageDir_;
-    fs::path dbPath_;
-    std::unordered_map<std::string, FileMeta> files_;
-    std::mutex mu_;
-};
-
 struct HttpRequest
 {
     std::string method;
@@ -308,6 +163,7 @@ struct HttpRequest
     std::vector<char> body;
 };
 
+// HTTP satirlarini temiz okumak icin bas/son bosluklari burada kirpiyoruz.
 std::string trim(const std::string &s)
 {
     size_t start = 0;
@@ -332,6 +188,7 @@ std::string toLower(std::string s)
     return s;
 }
 
+// Sokete verilen buffer'in tamami gonderilene kadar send cagrilarini tekrarlar.
 bool sendAll(int sock, const char *data, size_t len)
 {
     size_t sent = 0;
@@ -347,6 +204,7 @@ bool sendAll(int sock, const char *data, size_t len)
     return true;
 }
 
+// URL query ve form alanlarinda kullanilan percent-encoding cozumleyici.
 std::string urlDecode(const std::string &s)
 {
     std::string out;
@@ -372,6 +230,7 @@ std::string urlDecode(const std::string &s)
     return out;
 }
 
+// "a=1&b=2" formatindaki query metnini key/value haritasina cevirir.
 std::map<std::string, std::string> parseQuery(const std::string &query)
 {
     std::map<std::string, std::string> m;
@@ -389,6 +248,7 @@ std::map<std::string, std::string> parseQuery(const std::string &query)
     return m;
 }
 
+// JSON cevabi olustururken ozel karakterleri escape eder.
 std::string jsonEscape(const std::string &s)
 {
     std::string out;
@@ -419,6 +279,7 @@ std::string jsonEscape(const std::string &s)
     return out;
 }
 
+// Basit JSON parse yardimcisi: tek bir alanin degerini string olarak ceker.
 std::string jsonField(const std::string &json, const std::string &key)
 {
     std::string token = "\"" + key + "\"";
@@ -468,6 +329,7 @@ std::string jsonField(const std::string &json, const std::string &key)
 
 bool parseRequest(int sock, HttpRequest &req)
 {
+    // Once header sonunu bulup sonra Content-Length kadar body cekerek guvenli parse yapiyoruz.
     std::string raw;
     std::vector<char> buf(4096);
     size_t headerEnd = std::string::npos;
@@ -569,8 +431,10 @@ bool parseRequest(int sock, HttpRequest &req)
     return true;
 }
 
+// Metin tabanli HTTP cevabi gondermek icin merkezi helper.
 bool sendResponse(int sock, int code, const std::string &contentType, const std::string &body, const std::vector<std::string> &extraHeaders = {})
 {
+    // Tum JSON/HTML cevaplarini tek formatta donmek icin ortak response helper kullaniyoruz.
     std::string status = "OK";
     if (code == 400)
         status = "Bad Request";
@@ -613,6 +477,7 @@ bool sendResponse(int sock, int code, const std::string &contentType, const std:
     return true;
 }
 
+// Binary icerik (dosya indirme) icin HTTP cevabi gonderir.
 bool sendBinaryResponse(int sock, int code, const std::string &contentType, const std::vector<char> &body, const std::vector<std::string> &extraHeaders = {})
 {
     std::string status = "OK";
@@ -644,8 +509,10 @@ bool sendBinaryResponse(int sock, int code, const std::string &contentType, cons
     return true;
 }
 
+// Basit rastgele session token uretir.
 std::string makeToken()
 {
+    // Oturum token'ini iki rastgele 64-bit degerden hex formatta olusturuyoruz.
     static std::mt19937_64 rng(std::random_device{}());
     static std::mutex tokenMu;
     std::lock_guard<std::mutex> lock(tokenMu);
@@ -658,6 +525,7 @@ std::string makeToken()
     return oss.str();
 }
 
+// Authorization header veya query param'dan token bilgisini okur.
 std::string bearerToken(const HttpRequest &req)
 {
     auto it = req.headers.find("authorization");
@@ -671,12 +539,47 @@ std::string bearerToken(const HttpRequest &req)
     }
 
     auto q = parseQuery(req.query);
-    auto qt = q.find("token");
+    auto qt = q.find(std::string(transfer_protocol::query::kToken));
     if (qt != q.end())
     {
         return qt->second;
     }
     return "";
+}
+
+// Dosya uzantisina gore tarayiciya dondurulecek MIME tipini belirler.
+std::string contentTypeForPath(const fs::path &p)
+{
+    const std::string ext = p.extension().string();
+    if (ext == ".html")
+        return "text/html; charset=utf-8";
+    if (ext == ".css")
+        return "text/css; charset=utf-8";
+    if (ext == ".js")
+        return "application/javascript; charset=utf-8";
+    if (ext == ".json")
+        return "application/json; charset=utf-8";
+    if (ext == ".png")
+        return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg")
+        return "image/jpeg";
+    if (ext == ".svg")
+        return "image/svg+xml";
+    return "application/octet-stream";
+}
+
+// Verilen dosyayi metin olarak okuyup body'e aktarir.
+bool readTextFile(const fs::path &p, std::string &out)
+{
+    std::ifstream in(p, std::ios::binary);
+    if (!in)
+    {
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
 }
 
 const char *kIndexHtml = R"HTML(
@@ -1064,13 +967,6 @@ const char *kIndexHtml = R"HTML(
             text-align: center;
         }
 
-        .dashboard {
-            display: grid;
-            grid-template-columns: 1fr 500px;
-            gap: 24px;
-            align-items: start;
-        }
-
         .files-panel {
             position: relative;
             background: rgba(255, 255, 255, 0.84);
@@ -1381,34 +1277,6 @@ const char *kIndexHtml = R"HTML(
             letter-spacing: 0.04em;
         }
 
-        .stats-row {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 14px;
-            margin: 14px 0 20px;
-        }
-
-        .stat-card {
-            background: rgba(255,255,255,0.84);
-            border: 1px solid rgba(220,229,244,0.9);
-            border-radius: 22px;
-            padding: 18px;
-            box-shadow: 0 14px 30px rgba(43, 82, 149, 0.08);
-        }
-
-        .stat-card strong {
-            display: block;
-            font-size: 28px;
-            letter-spacing: -0.05em;
-        }
-
-        .stat-card span {
-            display: block;
-            margin-top: 4px;
-            color: var(--muted);
-            font-size: 13px;
-        }
-
         .dashboard {
             display: grid;
             grid-template-columns: 1fr 430px;
@@ -1422,20 +1290,6 @@ const char *kIndexHtml = R"HTML(
         .file-icon.pdf { background: linear-gradient(145deg, #ff6d6d, #e84a4a); }
         .file-icon.jpg { background: linear-gradient(145deg, #66c29b, #3ebd8a); }
         .file-icon.zip { background: linear-gradient(145deg, #ffd16d, #f0ad2c); }
-
-        #log {
-            min-height: 110px;
-            max-height: 180px;
-            overflow: auto;
-            padding: 12px;
-            border-radius: 14px;
-            border: 1px solid #e3ebf6;
-            background: #f8fbff;
-            color: #34506e;
-            font-family: "SF Mono", "JetBrains Mono", monospace;
-            font-size: 12px;
-            white-space: pre-wrap;
-        }
 
         @keyframes rise {
             from { opacity: .4; transform: translateY(10px) scale(.99); }
@@ -1575,11 +1429,7 @@ const char *kIndexHtml = R"HTML(
             <aside class="files-panel" id="filesSection">
                 <h3>DOSYALARIM</h3>
                 <div id="files" class="file-list"></div>
-                <div style="margin-top:16px;">
-                    <label style="display:block; font-size:12px; color:#7c8aa1; font-weight:800; margin-bottom:6px;">Silinecek dosya adı</label>
-                    <input id="deleteName" placeholder="Dosya adı yazın" />
-                    <button id="deleteBtn" class="ghost-btn" style="margin-top:10px; background:#fff0f0; color:#e64545; border-color:#ffd6d6;">Sil</button>
-                </div>
+                <div id="fileStatusMsg" class="status" aria-live="polite"></div>
             </aside>
         </section>
     </main>
@@ -1596,9 +1446,17 @@ const registerForm = document.getElementById('registerForm');
 const authMsg = document.getElementById('authMsg');
 const filesEl = document.getElementById('files');
 const fileInput = document.getElementById('fileInput');
-const dropZone = document.getElementById('dropZone');
 const selectedFile = document.getElementById('selectedFile');
+const uploadBtn = document.getElementById('uploadBtn');
+const fileStatusMsg = document.getElementById('fileStatusMsg');
 
+// Tum API cagri noktalarinda JSON parse tekrarini azaltan ortak helper.
+async function apiFetchJson(url, options = {}) {
+    const res = await fetch(url, options);
+    return res.json();
+}
+
+// Giris/kayit ekranindaki bilgilendirme mesajini renkli gunceller.
 function setAuthMessage(msg, ok = false) {
     authMsg.textContent = msg;
     authMsg.classList.remove('ok', 'err');
@@ -1608,20 +1466,34 @@ function setAuthMessage(msg, ok = false) {
     authMsg.classList.add(ok ? 'ok' : 'err');
 }
 
+// Dosya sil/yukle sonucunu panelde gosterir (alert kullanmadan).
+function setFileMessage(msg, ok = false) {
+    fileStatusMsg.textContent = msg || '';
+    fileStatusMsg.classList.remove('ok', 'err');
+    if (!msg) {
+        return;
+    }
+    fileStatusMsg.classList.add(ok ? 'ok' : 'err');
+}
+
+// Oturum aciksa Authorization header'ini uretir.
 function authHeaders() {
     return token ? { "Authorization": "Bearer " + token } : {};
 }
 
+// Giris ve kayit formlarini tek fonksiyonla gorunur/gizli yapar.
 function showAuth(registerMode) {
     registerForm.classList.toggle('hidden', !registerMode);
     loginForm.classList.toggle('hidden', registerMode);
     setAuthMessage('');
 }
 
+// Panelde yukleme bolumune yumusak kaydirma yapar.
 function scrollToUpload() {
     document.getElementById('uploadSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// Panelde dosya listesi bolumune yumusak kaydirma yapar.
 function scrollToFiles() {
     document.getElementById('filesSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1632,19 +1504,28 @@ function openDashboard() {
     appView.classList.remove('hidden');
     document.getElementById('who').textContent = `Giriş: ${me} (${role})`;
     selectedFile.textContent = 'Henüz dosya seçilmedi';
-    document.getElementById('uploadBtn').disabled = true;
+    uploadBtn.disabled = true;
+    setFileMessage('');
     scrollToUpload();
 }
 
 // Dosya silme isteğini panel üzerinden buradan yönetiyoruz.
+// Dosya adina gore API'den silme istegi atar ve listeyi tazeler.
 async function deleteByName(name) {
-    const res = await fetch('/api/files?name=' + encodeURIComponent(name), {
+    const data = await apiFetchJson('/api/files?name=' + encodeURIComponent(name), {
         method: 'DELETE',
         headers: { ...authHeaders() }
     });
+    if (data.ok) {
+        setFileMessage(`Silindi: ${name}`, true);
+    } else {
+        setFileMessage(data.message || 'Dosya silinemedi', false);
+    }
     await listFiles();
+    return !!data.ok;
 }
 
+// Cikis veya ilk acilista auth ekranini aktif eder.
 function openAuth() {
     appView.classList.add('hidden');
     authView.classList.remove('hidden');
@@ -1657,13 +1538,11 @@ async function registerUser() {
     const password = document.getElementById('regPass').value;
     const roleVal = document.getElementById('regRole').value;
 
-    const res = await fetch('/api/register', {
+    const data = await apiFetchJson('/api/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, role: roleVal })
     });
-
-    const data = await res.json();
     if (data.ok) {
         setAuthMessage('Kayıt başarılı. Şimdi giriş yapabilirsin.', true);
         showAuth(false);
@@ -1674,17 +1553,16 @@ async function registerUser() {
     }
 }
 
+// Giris API'si ile token alip dashboard'a gecis yapar.
 async function login() {
     const username = document.getElementById('loginUser').value.trim();
     const password = document.getElementById('loginPass').value;
 
-    const res = await fetch('/api/login', {
+    const data = await apiFetchJson('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password })
     });
-
-    const data = await res.json();
     if (!data.ok) {
         setAuthMessage(data.message || 'Giriş başarısız');
         return;
@@ -1697,13 +1575,13 @@ async function login() {
     await listFiles();
 }
 
+// Sunucudaki oturumu kapatip local token bilgisini temizler.
 async function logout() {
     if (token) {
-        const res = await fetch('/api/logout', {
+        await apiFetchJson('/api/logout', {
             method: 'POST',
             headers: { ...authHeaders() }
         });
-        await res.json();
     }
     token = "";
     me = "";
@@ -1712,9 +1590,9 @@ async function logout() {
 }
 
 // Dosya satırlarını ekranda okunur ve tek tip gösteriyoruz.
+// Dosyalari API'den cekip kart gorunumuyle listeye basar.
 async function listFiles() {
-    const res = await fetch('/api/files', { headers: { ...authHeaders() } });
-    const data = await res.json();
+    const data = await apiFetchJson('/api/files', { headers: { ...authHeaders() } });
 
     filesEl.innerHTML = '';
     if (!data.ok) {
@@ -1742,7 +1620,7 @@ async function listFiles() {
 
         const text = document.createElement('div');
         text.className = 'file-meta';
-        text.innerHTML = `<strong>${f.name}</strong><span>${f.owner}<br>${f.size} bytes</span>`;
+        text.innerHTML = `<strong>${f.name}</strong><span>Yükleyen: ${f.owner}<br>${f.size} bytes</span>`;
 
         const actions = document.createElement('div');
         actions.className = 'file-actions';
@@ -1756,15 +1634,13 @@ async function listFiles() {
 
         actions.appendChild(btn);
 
-        if (role === 'admin' || me === f.owner) {
-            const delBtn = document.createElement('button');
-            delBtn.className = 'inline-delete-btn';
-            delBtn.textContent = 'SİL';
-            delBtn.onclick = async () => {
-                await deleteByName(f.name);
-            };
-            actions.appendChild(delBtn);
-        }
+        const delBtn = document.createElement('button');
+        delBtn.className = 'inline-delete-btn';
+        delBtn.textContent = 'Sil';
+        delBtn.onclick = async () => {
+            await deleteByName(f.name);
+        };
+        actions.appendChild(delBtn);
 
         row.appendChild(icon);
         row.appendChild(text);
@@ -1773,6 +1649,7 @@ async function listFiles() {
     }
 }
 
+// Secilen dosyayi upload endpoint'ine gonderir.
 async function uploadFile() {
     if (!token) {
         selectedFile.textContent = 'Önce giriş yapmalısın.';
@@ -1785,46 +1662,31 @@ async function uploadFile() {
     }
 
     selectedFile.textContent = `Yükleniyor: ${file.name}`;
-    const res = await fetch('/api/upload?name=' + encodeURIComponent(file.name), {
+    const data = await apiFetchJson('/api/upload?name=' + encodeURIComponent(file.name), {
         method: 'POST',
         headers: { ...authHeaders() },
         body: file
     });
-    const data = await res.json();
     fileInput.value = '';
-    document.getElementById('uploadBtn').disabled = true;
+    uploadBtn.disabled = true;
     selectedFile.textContent = data.ok ? `Yüklendi: ${file.name}` : (data.message || 'Yükleme başarısız');
     await listFiles();
-}
-
-async function deleteFile() {
-    if (!token) {
-        selectedFile.textContent = 'Önce giriş yapmalısın.';
-        return;
-    }
-    const name = document.getElementById('deleteName').value.trim();
-    if (!name) {
-        return;
-    }
-
-    await deleteByName(name);
 }
 
 document.getElementById('showRegister').addEventListener('click', () => showAuth(true));
 document.getElementById('showLogin').addEventListener('click', () => showAuth(false));
 document.getElementById('logoutBtn').addEventListener('click', logout);
 document.getElementById('refreshBtnTop').addEventListener('click', listFiles);
-document.getElementById('uploadBtn').addEventListener('click', uploadFile);
-document.getElementById('deleteBtn').addEventListener('click', deleteFile);
+uploadBtn.addEventListener('click', uploadFile);
 
 // Dosya seçimini görünür hale getirip yükle butonunu buna bağlıyoruz.
 fileInput.addEventListener('change', async () => {
     if (fileInput.files.length > 0) {
         selectedFile.textContent = `Seçilen dosya: ${fileInput.files[0].name}`;
-        document.getElementById('uploadBtn').disabled = false;
+        uploadBtn.disabled = false;
     } else {
         selectedFile.textContent = 'Henüz dosya seçilmedi';
-        document.getElementById('uploadBtn').disabled = true;
+        uploadBtn.disabled = true;
     }
 });
 
@@ -1844,6 +1706,7 @@ openAuth();
 </html>
 )HTML";
 
+// HTTP endpoint'lerini barindiran ana sunucu sinifi.
 class WebServer
 {
 public:
@@ -1854,8 +1717,15 @@ public:
           catalog_(baseDir_ / "storage", baseDir_ / "files.db")
     {
         fs::create_directories(baseDir_);
+        const char *staticDirEnv = std::getenv("FILESHARE_STATIC_DIR");
+        staticDir_ = staticDirEnv ? fs::path(staticDirEnv) : fs::path("static");
+        if (staticDir_.is_relative())
+        {
+            staticDir_ = fs::current_path() / staticDir_;
+        }
     }
 
+    // TCP dinleme soketini acip her baglantiyi ayri thread'de isler.
     void run()
     {
         int listenSock = socket(AF_INET, SOCK_STREAM, 0);
@@ -1863,6 +1733,8 @@ public:
         {
             throw std::runtime_error("socket create failed");
         }
+
+        g_listenSock = listenSock;
 
         int opt = 1;
         setsockopt(listenSock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
@@ -1878,28 +1750,70 @@ public:
             throw std::runtime_error("bind failed");
         }
 
-        if (listen(listenSock, 64) < 0)
+        if (listen(listenSock, transfer_protocol::server::kListenBacklog) < 0)
         {
             close(listenSock);
             throw std::runtime_error("listen failed");
         }
 
-        std::cout << "[WEB] Listening on 0.0.0.0:" << port_ << "\n";
+        std::cout << "[WEB] Listening on " << transfer_protocol::server::kBindAllIpv4 << ":" << port_
+                  << "\n";
+        std::cout << "[WEB] Data directory: " << baseDir_ << "\n";
+        std::cout << "[WEB] Press Ctrl+C to shutdown gracefully\n";
 
-        while (true)
+        while (!g_shutdown)
         {
             sockaddr_in clientAddr{};
             socklen_t len = sizeof(clientAddr);
             int clientSock = accept(listenSock, reinterpret_cast<sockaddr *>(&clientAddr), &len);
             if (clientSock < 0)
             {
+                if (g_shutdown)
+                    break;
                 continue;
             }
             std::thread(&WebServer::handleClient, this, clientSock).detach();
         }
+
+        close(listenSock);
+        std::cout << "[WEB] Server shutdown complete\n";
     }
 
 private:
+    bool serveStaticFile(int sock, const fs::path &relativePath)
+    {
+        if (relativePath.empty())
+        {
+            return false;
+        }
+
+        fs::path cleaned;
+        for (const auto &part : relativePath)
+        {
+            if (part == "..")
+            {
+                return false;
+            }
+            cleaned /= part;
+        }
+
+        fs::path target = staticDir_ / cleaned;
+        if (!fs::exists(target) || !fs::is_regular_file(target))
+        {
+            return false;
+        }
+
+        std::string body;
+        if (!readTextFile(target, body))
+        {
+            return false;
+        }
+
+        sendResponse(sock, 200, contentTypeForPath(target), body);
+        return true;
+    }
+
+    // Token'dan aktif oturumu bulur; endpoint yetkilendirmesinde kullanilir.
     bool requireSession(const HttpRequest &req, SessionInfo &out)
     {
         std::string token = bearerToken(req);
@@ -1918,6 +1832,260 @@ private:
         return true;
     }
 
+    // /api/register istegini isler.
+    bool handleRegister(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == "POST" && req.path == "/api/register"))
+        {
+            return false;
+        }
+
+        std::string body(req.body.begin(), req.body.end());
+        std::string username = jsonField(body, "username");
+        std::string password = jsonField(body, "password");
+        std::string role = jsonField(body, "role");
+
+        username = trim(username);
+        password = trim(password);
+
+        if (username.empty() || password.empty())
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"username and password required\"}");
+            return true;
+        }
+
+        if (role != "admin")
+        {
+            role = "user";
+        }
+
+        if (auth_.exists(username))
+        {
+            sendResponse(sock, 409, "application/json", "{\"ok\":false,\"message\":\"username already exists\"}");
+            return true;
+        }
+
+        bool ok = auth_.registerUser(username, password, role);
+        if (ok)
+        {
+            sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"user created\"}");
+        }
+        else
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"register failed\"}");
+        }
+        return true;
+    }
+
+    // /api/login istegini isler.
+    bool handleLogin(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == "POST" && req.path == "/api/login"))
+        {
+            return false;
+        }
+
+        std::string body(req.body.begin(), req.body.end());
+        std::string username = jsonField(body, "username");
+        std::string password = jsonField(body, "password");
+
+        SessionInfo session;
+        if (!auth_.login(username, password, session))
+        {
+            sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"invalid credentials\"}");
+            return true;
+        }
+
+        std::string token = makeToken();
+        {
+            std::lock_guard<std::mutex> lock(sessionMu_);
+            sessions_[token] = session;
+        }
+
+        std::ostringstream out;
+        out << "{\"ok\":true,\"token\":\"" << token
+            << "\",\"username\":\"" << jsonEscape(session.username)
+            << "\",\"role\":\"" << jsonEscape(session.role) << "\"}";
+        sendResponse(sock, 200, "application/json", out.str());
+        return true;
+    }
+
+    // /api/logout istegini isler.
+    bool handleLogout(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == "POST" && req.path == "/api/logout"))
+        {
+            return false;
+        }
+
+        std::string token = bearerToken(req);
+        if (!token.empty())
+        {
+            std::lock_guard<std::mutex> lock(sessionMu_);
+            sessions_.erase(token);
+        }
+        sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"logged out\"}");
+        return true;
+    }
+
+    // Dosya listesi: transfer_protocol::http_file_list
+    bool handleListFiles(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == transfer_protocol::http_file_list::kMethod &&
+              req.path == transfer_protocol::http_file_list::kPath))
+        {
+            return false;
+        }
+
+        SessionInfo session;
+        if (!requireSession(req, session))
+        {
+            sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
+            return true;
+        }
+
+        auto files = catalog_.list();
+        std::ostringstream out;
+        out << "{\"ok\":true,\"files\":[";
+        for (size_t i = 0; i < files.size(); ++i)
+        {
+            if (i)
+            {
+                out << ',';
+            }
+            out << "{\"name\":\"" << jsonEscape(files[i].first)
+                << "\",\"owner\":\"" << jsonEscape(files[i].second.owner)
+                << "\",\"size\":" << files[i].second.size << '}';
+        }
+        out << "]}";
+        sendResponse(sock, 200, "application/json", out.str());
+        return true;
+    }
+
+    // Dosya yukleme: transfer_protocol::http_upload sabitleri.
+    bool handleUpload(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == transfer_protocol::http_upload::kMethod &&
+              req.path == transfer_protocol::http_upload::kPath))
+        {
+            return false;
+        }
+
+        SessionInfo session;
+        if (!requireSession(req, session))
+        {
+            sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
+            return true;
+        }
+
+        auto q = parseQuery(req.query);
+        auto it = q.find(std::string(transfer_protocol::query::kName));
+        if (it == q.end() || it->second.empty())
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
+            return true;
+        }
+
+        std::cout << "[WEB] dosya_akisi: POST " << transfer_protocol::http_upload::kPath
+                  << " (istemci -> HTTP body " << req.body.size()
+                  << " byte) -> FileCatalog::saveFile(ad=\"" << it->second << "\", kullanici=\""
+                  << session.username << "\")\n";
+        bool ok = catalog_.saveFile(it->second, req.body, session.username);
+        if (ok)
+        {
+            sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"uploaded\"}");
+        }
+        else
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"upload failed\"}");
+        }
+        return true;
+    }
+
+    // Dosya indirme: transfer_protocol::http_download
+    bool handleDownload(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == transfer_protocol::http_download::kMethod &&
+              req.path == transfer_protocol::http_download::kPath))
+        {
+            return false;
+        }
+
+        SessionInfo session;
+        if (!requireSession(req, session))
+        {
+            sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
+            return true;
+        }
+
+        auto q = parseQuery(req.query);
+        auto it = q.find(std::string(transfer_protocol::query::kName));
+        if (it == q.end())
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
+            return true;
+        }
+
+        std::cout << "[WEB] dosya_akisi: GET " << transfer_protocol::http_download::kPath
+                  << " -> FileCatalog::loadFile(ad=\"" << it->second
+                  << "\", kullanici=\"" << session.username
+                  << "\") -> HTTP yaniti (application/octet-stream)\n";
+        std::vector<char> bytes;
+        if (!catalog_.loadFile(it->second, bytes))
+        {
+            sendResponse(sock, 404, "application/json", "{\"ok\":false,\"message\":\"not found\"}");
+            return true;
+        }
+
+        std::vector<std::string> headers;
+        headers.push_back("Content-Disposition: attachment; filename=\"" + it->second + "\"");
+        sendBinaryResponse(sock, 200, "application/octet-stream", bytes, headers);
+        return true;
+    }
+
+    // Dosya silme: transfer_protocol::http_file_delete (path ayni, metot DELETE)
+    bool handleDeleteFile(int sock, const HttpRequest &req)
+    {
+        if (!(req.method == transfer_protocol::http_file_delete::kMethod &&
+              req.path == transfer_protocol::http_file_delete::kPath))
+        {
+            return false;
+        }
+
+        SessionInfo session;
+        if (!requireSession(req, session))
+        {
+            sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
+            return true;
+        }
+
+        auto q = parseQuery(req.query);
+        auto it = q.find(std::string(transfer_protocol::query::kName));
+        if (it == q.end() || it->second.empty())
+        {
+            sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
+            return true;
+        }
+
+        std::cout << "[WEB] dosya_akisi: DELETE " << transfer_protocol::http_file_delete::kPath
+                  << " -> FileCatalog::removeFile(ad=\"" << it->second
+                  << "\", kullanici=\"" << session.username << "\")\n";
+        bool ok = catalog_.removeFile(it->second, session);
+        if (ok)
+        {
+            sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"deleted\"}");
+        }
+        else
+        {
+            const std::string err = catalog_.lastError();
+            std::string msg = err.empty() ? "cannot delete" : err;
+            sendResponse(sock, 403, "application/json",
+                         std::string("{\"ok\":false,\"message\":\"") + jsonEscape(msg) + "\"}");
+        }
+        return true;
+    }
+
+    // Her istemci baglantisinda route secimi yapip ilgili API aksiyonunu calistirir.
     void handleClient(int sock)
     {
         HttpRequest req;
@@ -1936,218 +2104,29 @@ private:
 
         if (req.method == "GET" && req.path == "/")
         {
+            // Arayuzun bozulmamasini garanti etmek icin ana sayfada
+            // her zaman korunmus orijinal HTML'i donuyoruz.
             sendResponse(sock, 200, "text/html; charset=utf-8", kIndexHtml);
             close(sock);
             return;
         }
 
-        if (req.method == "POST" && req.path == "/api/register")
+        const std::string staticPrefix = std::string(transfer_protocol::server::kStaticPathPrefix);
+        if (req.method == "GET" && req.path.rfind(staticPrefix, 0) == 0)
         {
-            std::string body(req.body.begin(), req.body.end());
-            std::string username = jsonField(body, "username");
-            std::string password = jsonField(body, "password");
-            std::string role = jsonField(body, "role");
-
-            username = trim(username);
-            password = trim(password);
-
-            if (username.empty() || password.empty())
+            const std::string rel = req.path.substr(staticPrefix.size());
+            if (!serveStaticFile(sock, rel))
             {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"username and password required\"}");
-                close(sock);
-                return;
-            }
-
-            if (role != "admin")
-            {
-                role = "user";
-            }
-
-            if (auth_.exists(username))
-            {
-                sendResponse(sock, 409, "application/json", "{\"ok\":false,\"message\":\"username already exists\"}");
-                close(sock);
-                return;
-            }
-
-            bool ok = auth_.registerUser(username, password, role);
-            if (ok)
-            {
-                sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"user created\"}");
-            }
-            else
-            {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"register failed\"}");
+                sendResponse(sock, 404, "application/json", "{\"ok\":false,\"message\":\"asset not found\"}");
             }
             close(sock);
             return;
         }
 
-        if (req.method == "POST" && req.path == "/api/login")
+        if (handleRegister(sock, req) || handleLogin(sock, req) || handleLogout(sock, req) ||
+            handleListFiles(sock, req) || handleUpload(sock, req) || handleDownload(sock, req) ||
+            handleDeleteFile(sock, req))
         {
-            std::string body(req.body.begin(), req.body.end());
-            std::string username = jsonField(body, "username");
-            std::string password = jsonField(body, "password");
-
-            SessionInfo session;
-            if (!auth_.login(username, password, session))
-            {
-                sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"invalid credentials\"}");
-                close(sock);
-                return;
-            }
-
-            std::string token = makeToken();
-            {
-                std::lock_guard<std::mutex> lock(sessionMu_);
-                sessions_[token] = session;
-            }
-
-            std::ostringstream out;
-            out << "{\"ok\":true,\"token\":\"" << token
-                << "\",\"username\":\"" << jsonEscape(session.username)
-                << "\",\"role\":\"" << jsonEscape(session.role) << "\"}";
-            sendResponse(sock, 200, "application/json", out.str());
-            close(sock);
-            return;
-        }
-
-        if (req.method == "POST" && req.path == "/api/logout")
-        {
-            std::string token = bearerToken(req);
-            if (!token.empty())
-            {
-                std::lock_guard<std::mutex> lock(sessionMu_);
-                sessions_.erase(token);
-            }
-            sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"logged out\"}");
-            close(sock);
-            return;
-        }
-
-        if (req.method == "GET" && req.path == "/api/files")
-        {
-            SessionInfo session;
-            if (!requireSession(req, session))
-            {
-                sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
-                close(sock);
-                return;
-            }
-
-            auto files = catalog_.list();
-            std::ostringstream out;
-            out << "{\"ok\":true,\"files\":[";
-            for (size_t i = 0; i < files.size(); ++i)
-            {
-                if (i)
-                {
-                    out << ',';
-                }
-                out << "{\"name\":\"" << jsonEscape(files[i].first)
-                    << "\",\"owner\":\"" << jsonEscape(files[i].second.owner)
-                    << "\",\"size\":" << files[i].second.size << '}';
-            }
-            out << "]}";
-            sendResponse(sock, 200, "application/json", out.str());
-            close(sock);
-            return;
-        }
-
-        if (req.method == "POST" && req.path == "/api/upload")
-        {
-            SessionInfo session;
-            if (!requireSession(req, session))
-            {
-                sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
-                close(sock);
-                return;
-            }
-
-            auto q = parseQuery(req.query);
-            auto it = q.find("name");
-            if (it == q.end() || it->second.empty())
-            {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
-                close(sock);
-                return;
-            }
-
-            bool ok = catalog_.saveFile(it->second, req.body, session.username);
-            if (ok)
-            {
-                sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"uploaded\"}");
-            }
-            else
-            {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"upload failed\"}");
-            }
-            close(sock);
-            return;
-        }
-
-        if (req.method == "GET" && req.path == "/api/download")
-        {
-            SessionInfo session;
-            if (!requireSession(req, session))
-            {
-                sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
-                close(sock);
-                return;
-            }
-
-            auto q = parseQuery(req.query);
-            auto it = q.find("name");
-            if (it == q.end())
-            {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
-                close(sock);
-                return;
-            }
-
-            std::vector<char> bytes;
-            if (!catalog_.loadFile(it->second, bytes))
-            {
-                sendResponse(sock, 404, "application/json", "{\"ok\":false,\"message\":\"not found\"}");
-                close(sock);
-                return;
-            }
-
-            std::vector<std::string> headers;
-            headers.push_back("Content-Disposition: attachment; filename=\"" + it->second + "\"");
-            sendBinaryResponse(sock, 200, "application/octet-stream", bytes, headers);
-            close(sock);
-            return;
-        }
-
-        if (req.method == "DELETE" && req.path == "/api/files")
-        {
-            SessionInfo session;
-            if (!requireSession(req, session))
-            {
-                sendResponse(sock, 401, "application/json", "{\"ok\":false,\"message\":\"auth required\"}");
-                close(sock);
-                return;
-            }
-
-            auto q = parseQuery(req.query);
-            auto it = q.find("name");
-            if (it == q.end() || it->second.empty())
-            {
-                sendResponse(sock, 400, "application/json", "{\"ok\":false,\"message\":\"name required\"}");
-                close(sock);
-                return;
-            }
-
-            bool ok = catalog_.removeFile(it->second, session);
-            if (ok)
-            {
-                sendResponse(sock, 200, "application/json", "{\"ok\":true,\"message\":\"deleted\"}");
-            }
-            else
-            {
-                sendResponse(sock, 403, "application/json", "{\"ok\":false,\"message\":\"cannot delete\"}");
-            }
             close(sock);
             return;
         }
@@ -2158,6 +2137,7 @@ private:
 
     int port_;
     fs::path baseDir_;
+    fs::path staticDir_;
     AuthStore auth_;
     FileCatalog catalog_;
 
@@ -2165,10 +2145,11 @@ private:
     std::mutex sessionMu_;
 };
 
+// Uygulamayi baslatir: argumanlari okur, sinyal handler kurar ve WebServer'i calistirir.
 int main(int argc, char *argv[])
 {
-    int port = 8080;
-    fs::path dataDir = "web_data";
+    int port = transfer_protocol::server::kDefaultPort;
+    fs::path dataDir = transfer_protocol::server::kDefaultDataDir;
 
     if (argc >= 2)
     {
@@ -2179,6 +2160,16 @@ int main(int argc, char *argv[])
         dataDir = argv[2];
     }
 
+    // Register signal handlers for graceful shutdown
+    signal(SIGINT, signalHandler);
+    signal(SIGTERM, signalHandler);
+
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != 0)
+    {
+        std::cerr << "[WEB] Error: failed to initialize libcurl\n";
+        return 1;
+    }
+
     try
     {
         WebServer app(port, dataDir);
@@ -2186,9 +2177,11 @@ int main(int argc, char *argv[])
     }
     catch (const std::exception &ex)
     {
-        std::cerr << "Error: " << ex.what() << "\n";
+        std::cerr << "[WEB] Error: " << ex.what() << "\n";
+        curl_global_cleanup();
         return 1;
     }
 
+    curl_global_cleanup();
     return 0;
 }

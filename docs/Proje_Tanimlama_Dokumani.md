@@ -1,92 +1,127 @@
-# PROJE TANIMLAMA DOKUMANI (Maks. 8 Sayfa)
+# BIL314 Bilgisayar Ağları — Proje Tanımlama Dokümanı
 
-## 1. Proje Kimlik Bilgileri
+**Not:** Bu metin Word/LibreOffice’e aktarılıp PDF yapıldığında **en fazla 8 sayfa** kalacak şekilde özetlenmiştir; gerekiyorsa punto 11–12 ve normal kenar boşluğu kullanın. Aşağıdaki **[ ]** alanlarını grup bilgilerinizle doldurun.
 
-- Proje adi: C++ Soket Tabanli Dosya Paylasim Uygulamasi
-- Ders: BIL314 Bilgisayar Aglari
-- Donem: 2025-2026 Bahar
+---
 
-## 2. Proje Ekibi
+## Kapak Bilgileri
 
-- Ogrenci 1: Ad Soyad - Ogrenci No
-- Ogrenci 2: Ad Soyad - Ogrenci No
+| Alan | İçerik |
+|------|--------|
+| Ders | BIL314 — Bilgisayar Ağları |
+| Proje başlığı | Web Tabanlı Dosya Paylaşım Uygulaması |
+| Öğretim üyesi | Dr. Cemal GEMCİ |
+| Dönem | 2025–2026 Bahar |
+| Öğrenci 1 | **[Ad Soyad — Öğrenci No]** |
+| Öğrenci 2 | **[Ad Soyad — Öğrenci No]** |
+| Grup sorumlusu (Excel’de ilk isim) | **[Ad Soyad]** |
+| Tarih | **[GG.AA.YYYY]** |
 
-## 3. Proje Konusu
+---
 
-Bu proje, internet/yerel ag uzerinde calisabilen istemci-sunucu mimarisinde bir dosya paylasim sisteminin C++ ile gelistirilmesini amaclar. Sistem; kullanici kaydi, giris, yetkilendirme, dosya yukleme/indirme/silme ozelliklerini icerir.
+## 1. Proje Ekibi
 
-## 4. Proje Hedefleri
+Projeyi ortak olarak yürüten öğrenciler:
 
-- Online ortamda (TCP/IP) calisan bir servis gelistirmek
-- C/C++ ile socket programlama becerisi kazanmak
-- Kimlik dogrulama ve yetkilendirme mekanizmasi eklemek
-- Dosya transfer protokolu tasarlamak ve uygulamak
-- Hata yonetimi ve temel guvenlik kontrolleri yapmak
+1. **[Ad Soyad]**, Öğrenci No: **[________]**
+2. **[Ad Soyad]**, Öğrenci No: **[________]**
 
-## 5. Kullanilan Yontem ve Metodolojiler
+Teslim ve LMS iletişimi grup sorumlusu **[Ad Soyad]** üzerinden yapılacaktır.
 
-### 5.1 Mimari Yaklasim
+---
 
-- Istemci-sunucu mimarisi
-- TCP tabanli baglanti
-- Metin tabanli komut protokolu (`REGISTER`, `LOGIN`, `LIST`, `UPLOAD`, `DOWNLOAD`, `DELETE`)
+## 2. Proje Konusu
 
-### 5.2 Gelistirme Metodolojisi
+İnternet veya kampüs/yerel ağ üzerinden erişilebilen, **tarayıcı tabanlı arayüz** ile çalışan bir **dosya paylaşım sisteminin** C++ ile geliştirilmesi hedeflenmiştir. Sunucu tarafında POSIX **soket API** ile **HTTP** istekleri işlenir; kullanıcılar kayıt olup giriş yaptıktan sonra dosya yükleme, listeleme, indirme ve silme işlemlerini web üzerinden yapar. İstenildiğinde dosya içeriği **FTP sunucusunda** ortak bir klasörde tutularak farklı ağlardaki istemcilerin aynı dosya havuzunu kullanması sağlanabilir.
 
-- Artimsal gelistirme (MVP -> yetki -> dosya transferi -> test)
-- Moduler kod yapisi (ag yardimcilari, istemci, sunucu)
-- Git/Github ile surum kontrolu
+---
 
-### 5.3 Test Yaklasimi
+## 3. Proje Hedefleri
 
-- Pozitif senaryolar: basarili kayit/giris/yukleme/indirme
-- Negatif senaryolar: yanlis sifre, yetkisiz silme, bulunamayan dosya
-- Eszamanli baglanti: birden fazla istemci baglantisi
+- **Online çalışma:** Sunucu süreci bir makinede çalıştırıldığında istemciler `http://IP:port` ile uygulamaya erişebilir; böylece TCP/IP üzerinden gerçek bir ağ hizmeti sunulur.
+- **Kimlik doğrulama ve yetkilendirme:** Kayıt, giriş, çıkış; roller (`user`, `admin`) ile kontrollü erişim.
+- **Dosya yaşam döngüsü:** Yükleme, listeleme, indirme, silme.
+- **Ders kapsamıyla uyum:** Uygulama **C/C++ (C++17)** ile geliştirilmiştir; ağ katmanında soket programlama ve HTTP/FTP protokollerinin kullanımı gösterilir.
+- **İzlenebilirlik:** İsteğe bağlı log çıktıları ile isteğin HTTP katmanından depolama katmanına akışı izlenebilir.
 
-## 6. Sonuclar, Yorumlar ve Kazanimlar
+---
 
-### 6.1 Proje Sonucu
+## 4. Kullanılan Yöntem ve Metodolojiler
 
-Uygulama, hedeflenen temel fonksiyonlari saglayan calisir bir dosya paylasim sistemi olarak tamamlanmistir.
+### 4.1 Mimari
 
-### 6.2 Neler Ogrenildi?
+- **İstemci–sunucu:** İstemci web tarayıcısı ve statik HTML/CSS/JS; sunucu tek ikili dosya (`fileshare_web_server`).
+- **Uygulama protokolü:** HTTP (metot ve yol ile REST benzeri `/api/...` uçları).
+- **Depolama soyutlaması:** `FileCatalog` ile ya yerel disk (`web_data/storage`) ya da ortam değişkeni ile seçilen **FTP** (libcurl).
 
-- TCP soket yasam dongusu (socket-bind-listen-accept-connect)
-- Uygulama seviyesi protokol tasarimi
-- Kimlik dogrulama ve rol bazli yetkilendirme
-- Dosya I/O ve ag uzerinden byte aktarimi
+### 4.2 Geliştirme süreci
 
-### 6.3 Kaynaklar
+- İteratif geliştirme: önce HTTP sunucu ve statik sayfa, sonra oturum ve API, sonra FTP seçeneği.
+- **CMake** ile derleme; **Git/GitHub** ile sürüm takibi.
+- Manuel ve senaryo tabanlı test (kayıt, rol, yükleme/indirme, iki cihaz + ortak FTP).
 
-- Ders notlari
-- Beej's Guide to Network Programming
-- C++ standard kutuphane dokumantasyonu
-- Github reposu
+### 4.3 Test ve doğrulama
 
-### 6.4 Zorluklar ve Cozumler
+- Pozitif: başarılı kayıt/giriş, dosya yükleme ve diğer uçta görünme (FTP modunda).
+- Negatif: oturumsuz API erişimi, hatalı parametreler.
+- Gözlem: `[WEB]` ve `[CATALOG]` log satırları ile uçtan uca akış kontrolü.
 
-- Zorluk: Mesaj sinirlari ve parcali iletim
-  - Cozum: Satir tabanli komutlar + dosya boyutu bilgisi ile kontrollu okuma/yazma
-- Zorluk: Yetki kontrolu
-  - Cozum: Kullanici rolu ve dosya sahibi alanlarina gore kontrol
-- Zorluk: Eszamanli istemciler
-  - Cozum: Her istemci icin ayri thread
+---
 
-## 7. Gelistirme Ortami
+## 5. Teknik Özet (Sonuç Ürün)
 
-- Dil: C++17
-- Derleme: CMake
-- Isletim Sistemi: macOS/Linux
-- Surum kontrol: Git + Github
+| Bileşen | Açıklama |
+|---------|----------|
+| `web_server.cpp` | Dinleme soketi, HTTP ayrıştırma, oturum çerezi, JSON/binary yanıtlar |
+| `file_catalog.hpp` | Yerel veya FTP depolama, metadata |
+| `static/` | Kullanıcı arayüzü |
+| `web_data/` | Kullanıcı veritabanı, yerel dosyalar (FTP modunda kullanıcılar yine lokal) |
 
-## 8. Gelecek Iyilestirmeler
+FTP modunda dosya içeriği uzak sunucuya yazılır; kullanıcı hesapları `web_data/users.db` üzerinde yerel kalır.
 
-- TLS destegi
-- Guvenli parola hash algoritmasi
-- Daha gelismis dosya yetkilendirme modeli
-- Web tabanli istemci arayuzu
+---
 
-## 9. Ekler
+## 6. Sonuç, Yorumlar ve Kazanımlar
 
-- Github repo baglantisi: [buraya eklenecek]
-- Ekran goruntuleri: [buraya eklenecek]
+### 6.1 Sonuç
+
+Proje, hocanın minimum gereksinimlerini karşılayacak şekilde **web üzerinden kullanıcı yönetimi ve dosya işlemleri** sunan çalışır bir sistem olarak tamamlanmıştır. Sunucu tarafı tamamen C++ ile yazılmıştır; tarayıcı istemci görevi görür.
+
+### 6.2 Öğrenilenler
+
+- TCP soket yaşam dörgüsü ve tek süreçte çoklu istemci kabulü.
+- HTTP istek/yanıt yapısı ve durumsuz iletişimde oturumun çerez ile taşınması.
+- FTP’nin uygulama katmanında dosya taşımak için kullanımı (libcurl).
+- Rol tabanlı yetkilendirme ve güvenli dosya adı kontrolleri.
+
+### 6.3 Faydalanılan kaynaklar
+
+- Ders notları ve laboratuvar materyalleri.
+- Beej’s Guide to Network Programming (soket kavramları).
+- libcurl ve CMake resmi belgeleri.
+- Proje README, `DEPLOYMENT.md` ve `docs/Proje_Dokumantasyonu.md`.
+
+### 6.4 Zorluklar ve aşılış biçimleri
+
+| Zorluk | Yaklaşım |
+|--------|----------|
+| Ham HTTP ayrıştırma ve hata durumları | Sınırlı ve tutarlı endpoint seti; erken doğrulama |
+| FTP sunucu uyumluluğu (silme, yol) | Soft-delete ve metadata dosyası; sunucuya göre esnek komut sırası |
+| Oturum güvenliği | Çerez tabanlı oturum; üretim için HTTPS önerisi dokümante |
+
+---
+
+## 7. GitHub ve Teslim
+
+- **GitHub deposu (tam URL):** **[https://github.com/kullanici/repo]**  
+  *(Grup sorumlusu hocaya erişim için repo adresini LMS ile birlikte iletmelidir.)*
+
+**LMS teslimi (en geç 10 Mayıs 2026, saat 24:00):**
+
+1. Bu proje tanımlama dokümanı (PDF, **≤8 sayfa**).
+2. Proje dokümantasyonu ve kaynak kod (GitHub bağlantısı `docs/Proje_Dokumantasyonu.md` ve README içinde).
+3. Sunum (**≤10 slayt**); taslak: `docs/Sunum_Taslagi.md`.
+
+---
+
+*Bu doküman BIL314 proje tanımlama gereksinimlerine uygun olarak hazırlanmıştır.*

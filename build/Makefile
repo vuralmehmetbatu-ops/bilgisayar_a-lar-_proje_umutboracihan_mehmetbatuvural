@@ -57,10 +57,10 @@ RM = /usr/local/Cellar/cmake/3.22.2/bin/cmake -E rm -f
 EQUALS = =
 
 # The top-level source directory on which CMake was run.
-CMAKE_SOURCE_DIR = /Users/bkrvrl/bilgisayar_ağları_proje
+CMAKE_SOURCE_DIR = /Users/bkrvrl/bilgisayar_ağları_proje
 
 # The top-level build directory on which CMake was run.
-CMAKE_BINARY_DIR = /Users/bkrvrl/bilgisayar_ağları_proje/build
+CMAKE_BINARY_DIR = /Users/bkrvrl/bilgisayar_ağları_proje/build
 
 #=============================================================================
 # Targets provided globally by CMake.
@@ -87,9 +87,9 @@ rebuild_cache/fast: rebuild_cache
 
 # The main all target
 all: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles /Users/bkrvrl/bilgisayar_ağları_proje/build//CMakeFiles/progress.marks
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles /Users/bkrvrl/bilgisayar_ağları_proje/build//CMakeFiles/progress.marks
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 all
-	$(CMAKE_COMMAND) -E cmake_progress_start /Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles 0
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/bkrvrl/bilgisayar_ağları_proje/build/CMakeFiles 0
 .PHONY : all
 
 # The main clean target
@@ -117,45 +117,6 @@ depend:
 .PHONY : depend
 
 #=============================================================================
-# Target rules for targets named fileshare_server
-
-# Build rule for target.
-fileshare_server: cmake_check_build_system
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 fileshare_server
-.PHONY : fileshare_server
-
-# fast build rule for target.
-fileshare_server/fast:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_server.dir/build.make CMakeFiles/fileshare_server.dir/build
-.PHONY : fileshare_server/fast
-
-#=============================================================================
-# Target rules for targets named fileshare_client
-
-# Build rule for target.
-fileshare_client: cmake_check_build_system
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 fileshare_client
-.PHONY : fileshare_client
-
-# fast build rule for target.
-fileshare_client/fast:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_client.dir/build.make CMakeFiles/fileshare_client.dir/build
-.PHONY : fileshare_client/fast
-
-#=============================================================================
-# Target rules for targets named fileshare_menu_client
-
-# Build rule for target.
-fileshare_menu_client: cmake_check_build_system
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 fileshare_menu_client
-.PHONY : fileshare_menu_client
-
-# fast build rule for target.
-fileshare_menu_client/fast:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_menu_client.dir/build.make CMakeFiles/fileshare_menu_client.dir/build
-.PHONY : fileshare_menu_client/fast
-
-#=============================================================================
 # Target rules for targets named fileshare_web_server
 
 # Build rule for target.
@@ -167,78 +128,6 @@ fileshare_web_server: cmake_check_build_system
 fileshare_web_server/fast:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_web_server.dir/build.make CMakeFiles/fileshare_web_server.dir/build
 .PHONY : fileshare_web_server/fast
-
-src/client.o: src/client.cpp.o
-.PHONY : src/client.o
-
-# target to build an object file
-src/client.cpp.o:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_client.dir/build.make CMakeFiles/fileshare_client.dir/src/client.cpp.o
-.PHONY : src/client.cpp.o
-
-src/client.i: src/client.cpp.i
-.PHONY : src/client.i
-
-# target to preprocess a source file
-src/client.cpp.i:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_client.dir/build.make CMakeFiles/fileshare_client.dir/src/client.cpp.i
-.PHONY : src/client.cpp.i
-
-src/client.s: src/client.cpp.s
-.PHONY : src/client.s
-
-# target to generate assembly for a file
-src/client.cpp.s:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_client.dir/build.make CMakeFiles/fileshare_client.dir/src/client.cpp.s
-.PHONY : src/client.cpp.s
-
-src/client_menu.o: src/client_menu.cpp.o
-.PHONY : src/client_menu.o
-
-# target to build an object file
-src/client_menu.cpp.o:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_menu_client.dir/build.make CMakeFiles/fileshare_menu_client.dir/src/client_menu.cpp.o
-.PHONY : src/client_menu.cpp.o
-
-src/client_menu.i: src/client_menu.cpp.i
-.PHONY : src/client_menu.i
-
-# target to preprocess a source file
-src/client_menu.cpp.i:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_menu_client.dir/build.make CMakeFiles/fileshare_menu_client.dir/src/client_menu.cpp.i
-.PHONY : src/client_menu.cpp.i
-
-src/client_menu.s: src/client_menu.cpp.s
-.PHONY : src/client_menu.s
-
-# target to generate assembly for a file
-src/client_menu.cpp.s:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_menu_client.dir/build.make CMakeFiles/fileshare_menu_client.dir/src/client_menu.cpp.s
-.PHONY : src/client_menu.cpp.s
-
-src/server.o: src/server.cpp.o
-.PHONY : src/server.o
-
-# target to build an object file
-src/server.cpp.o:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_server.dir/build.make CMakeFiles/fileshare_server.dir/src/server.cpp.o
-.PHONY : src/server.cpp.o
-
-src/server.i: src/server.cpp.i
-.PHONY : src/server.i
-
-# target to preprocess a source file
-src/server.cpp.i:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_server.dir/build.make CMakeFiles/fileshare_server.dir/src/server.cpp.i
-.PHONY : src/server.cpp.i
-
-src/server.s: src/server.cpp.s
-.PHONY : src/server.s
-
-# target to generate assembly for a file
-src/server.cpp.s:
-	$(MAKE) $(MAKESILENT) -f CMakeFiles/fileshare_server.dir/build.make CMakeFiles/fileshare_server.dir/src/server.cpp.s
-.PHONY : src/server.cpp.s
 
 src/web_server.o: src/web_server.cpp.o
 .PHONY : src/web_server.o
@@ -272,19 +161,7 @@ help:
 	@echo "... depend"
 	@echo "... edit_cache"
 	@echo "... rebuild_cache"
-	@echo "... fileshare_client"
-	@echo "... fileshare_menu_client"
-	@echo "... fileshare_server"
 	@echo "... fileshare_web_server"
-	@echo "... src/client.o"
-	@echo "... src/client.i"
-	@echo "... src/client.s"
-	@echo "... src/client_menu.o"
-	@echo "... src/client_menu.i"
-	@echo "... src/client_menu.s"
-	@echo "... src/server.o"
-	@echo "... src/server.i"
-	@echo "... src/server.s"
 	@echo "... src/web_server.o"
 	@echo "... src/web_server.i"
 	@echo "... src/web_server.s"

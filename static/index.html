@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DosyaKutusu</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="#">
+                <div class="brand-mark"></div>
+                <div class="brand-text">
+                    <strong>Dosya<span>Kutusu</span></strong>
+                    <span>Guvenli paylasim platformu</span>
+                </div>
+            </a>
+            <nav class="nav" aria-label="Ana menu">
+                <a class="active" href="#">Anasayfa</a>
+                <a href="#" id="navUpload">Yukle</a>
+                <a href="#" id="navFiles">Dosyalarim</a>
+            </nav>
+        </div>
+    </header>
+
+    <section id="authView" class="auth-shell">
+        <div class="auth-card">
+            <h1>Dosya paylasimina giris yap</h1>
+            <p>Dosyalara erismek icin hesabina giris yap veya yeni kayit olustur.</p>
+
+            <form id="loginForm">
+                <div class="field">
+                    <label>Kullanici adi</label>
+                    <input id="loginUser" autocomplete="username" required />
+                </div>
+                <div class="field">
+                    <label>Sifre</label>
+                    <input id="loginPass" type="password" autocomplete="current-password" required />
+                </div>
+                <button class="primary-btn" type="submit">Giris yap</button>
+            </form>
+
+            <div class="register-toggle">
+                Hesabin yok mu?
+                <button id="showRegister" class="text-link" type="button">Kayit ol</button>
+            </div>
+
+            <form id="registerForm" class="hidden">
+                <div class="field">
+                    <label>Yeni kullanici adi</label>
+                    <input id="regUser" autocomplete="username" required />
+                </div>
+                <div class="field">
+                    <label>Sifre</label>
+                    <input id="regPass" type="password" autocomplete="new-password" required />
+                </div>
+                <div class="field">
+                    <label>Rol</label>
+                    <select id="regRole">
+                        <option value="user">user</option>
+                        <option value="admin">admin</option>
+                    </select>
+                </div>
+                <button class="secondary-btn" type="submit">Hesap olustur</button>
+                <button id="showLogin" class="ghost-btn" type="button">Giris ekranina don</button>
+            </form>
+
+            <div id="authMsg" class="status"></div>
+        </div>
+    </section>
+
+    <main id="appView" class="app-wrap hidden">
+        <div class="app-head">
+            <div>
+                <div class="hero-badge">DOSYA YUKLEME ALANI</div>
+                <h1>Dosya Paylasim Paneli</h1>
+                <div id="who"></div>
+            </div>
+            <button id="logoutBtn" class="logout-btn">Cikis yap</button>
+        </div>
+
+        <section class="dashboard">
+            <article class="upload-card" id="uploadSection">
+                <h2>Dosyalarini sec</h2>
+                <input id="fileInput" type="file" />
+                <div id="selectedFile" class="selected-file">Henuz dosya secilmedi</div>
+                <div class="panel-actions">
+                    <button id="uploadBtn" class="primary-btn" disabled>YUKLE</button>
+                    <button class="secondary-btn" type="button" id="refreshBtnTop">Yenile</button>
+                    <button class="ghost-btn" type="button" id="goFilesBtn">Dosyalarim</button>
+                </div>
+            </article>
+
+            <aside class="files-panel" id="filesSection">
+                <h3>DOSYALARIM</h3>
+                <div id="files" class="file-list"></div>
+            </aside>
+        </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
